@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - elixir: "1.18.4"
+            otp: "27.3"
+          - elixir: "1.20.3"
+            otp: "28.3"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Restore PLT cache
+        uses: actions/cache@v4
+        with:
+          path: _build/${{ env.MIX_ENV }}/dialyxir_*
+          key: plt-${{ runner.os }}-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('mix.lock') }}
+
+      - run: mix local.hex --force
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix credo --strict
+      - run: mix dialyzer
+      - run: mix test
+      - run: mix docs
+
+  package_check:
+    name: Hex Package Contents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.3"
+          otp-version: "28.3"
+
+      - run: mix local.hex --force
+      - run: mix deps.get
+      - run: mix hex.build --unpack
+      - name: Verify unpacked tarball contents
+        run: |
+          PKG_DIR=$(find . -maxdepth 1 -type d -name "srr_wire-*" | head -n 1)
+          test -n "$PKG_DIR"
+          test -d "$PKG_DIR/lib"
+          test -f "$PKG_DIR/README.md"
+          test -f "$PKG_DIR/LICENSE"
+          test -f "$PKG_DIR/CHANGELOG.md"
+          test -f "$PKG_DIR/priv/vectors/vectors.json"
+          test ! -e "$PKG_DIR/web"
+          test ! -e "$PKG_DIR/slides"
+          test ! -e "$PKG_DIR/firmware"
+          test ! -e "$PKG_DIR/sim"

@@ -1,0 +1,35 @@
+name: Publish to Hex.pm
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    # Disabled until Hex Workload Identity (trusted publishing) is configured on hex.pm.
+    # Remove `if: false` once configured.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.3"
+          otp-version: "28.3"
+
+      - name: Verify git tag matches mix.exs @version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          MIX_VER=$(elixir -e 'IO.puts(Mix.Project.config()[:version])')
+          test "$TAG_VER" = "$MIX_VER"
+
+      - run: mix local.hex --force
+      - run: mix deps.get
+      - run: mix test
+      - run: mix hex.publish --yes
