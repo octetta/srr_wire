@@ -22,9 +22,11 @@ end
 
 ## 60-Second Quickstart (No Hardware Needed)
 
-Use `SRR.FakeDevice` to run the AVR I/O service in-process over real COBS + CRC-16 frames:
+Try it directly in `iex` with `Mix.install/1` (no Mix project required):
 
 ```elixir
+Mix.install([{:srr_wire, github: "octetta/srr_wire"}])
+
 {:ok, client} = SRR.Client.start_link(transport: {SRR.FakeDevice, []}, profile: :compact)
 
 {:ok, "PONG"} = SRR.AVR.ping(client)
