@@ -39,7 +39,7 @@ defmodule SRRWire.MixProject do
     [
       name: "srr_wire",
       licenses: ["MIT"],
-      files: ~w(lib priv/vectors mix.exs README.md LICENSE CHANGELOG.md PACKAGING.md guides),
+      files: ~w(lib priv/vectors mix.exs README.md LICENSE CHANGELOG.md),
       links: %{
         "GitHub" => @source_url,
         "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
@@ -56,10 +56,6 @@ defmodule SRRWire.MixProject do
       source_url: @source_url,
       extras: [
         "README.md",
-        "guides/wire_protocol.md",
-        "guides/avr_setup.md",
-        "guides/transports.md",
-        "guides/troubleshooting.md",
         "CHANGELOG.md",
         "LICENSE"
       ],

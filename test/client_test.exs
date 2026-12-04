@@ -27,11 +27,11 @@ defmodule SRR.ClientTest do
     # Live profile switch without restarting client
     {:ok, client} = Client.start_link(transport: {FakeDevice, []}, profile: :full)
     assert :ok = AVR.gpio_write(client, 13, 1)
-    assert Client.last_wire(client).tx.bytes == 38
+    assert Client.info(client).profile == :full
 
     assert :ok = Client.set_profile(client, :compact)
     assert :ok = AVR.gpio_write(client, 13, 0)
-    assert Client.last_wire(client).tx.bytes == 10
+    assert Client.info(client).profile == :compact
     assert :ok = Client.stop(client)
   end
 

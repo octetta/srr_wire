@@ -8,13 +8,11 @@
 
 ## Installation
 
-Add `srr_wire` to your `mix.exs`:
-
 ```elixir
 def deps do
   [
     {:srr_wire, "~> 0.1.0"},
-    # Optional: enable native serial support instead of socat fallback
+    # Optional: native serial support (falls back to `socat` if omitted)
     {:circuits_uart, "~> 1.5"}
   ]
 end
@@ -42,27 +40,27 @@ SRR.Client.stop(client)
 
 ---
 
-## Real Hardware & Transports
+## Wire Profiles
 
-### Serial (Arduino Uno / Nano / P1)
+Both profiles wrap `[header][payload][CRC-16-CCITT LE]` in **COBS** with a trailing `0x00` delimiter. Receivers auto-detect the profile from byte `0` and reply in the profile the request used.
 
-```elixir
-{:ok, client} =
-  SRR.Client.start_link(
-    transport: {SRR.Transport.Serial, device: "/dev/ttyACM0", baud: 115_200},
-    profile: :compact,
-    dtr_wait: true
-  )
-```
+| Profile | Byte 0 (decoded) | Header Size | `service_id` / `operation_id` | `trans_id` | `ERROR` code |
+|---|---|---:|---|---|---|
+| `:full` | `0x31` (`"SRR1"`) | `32 B` | `0..65535` | `64-bit` | `flags` field |
+| `:compact` | `0xA1..0xA7` (`0xA0 \| type`) | `4 B` | `0..255` | Low `8 bits` (128-slot window) | 1-byte payload |
 
-### UDP (`srr_udp`)
+---
 
-```elixir
-{:ok, client} =
-  SRR.Client.start_link(transport: {SRR.Transport.UDP, host: {127, 0, 0, 1}, port: 5555})
-```
+## Transports & Hardware Notes
 
-### Supervised Worker
+- **Serial (`SRR.Transport.Serial`)**: Uses `Circuits.UART` when installed (`backend: :auto`), or `socat` (`backend: :socat`). Pass `dtr_wait: true` on Arduino Uno/Nano so `SRR.Client` retries `PING` across the ~1.5–2 s DTR bootloader reset.
+- **UDP (`SRR.Transport.UDP`)**: Sends/receives raw `32 B` header + payload datagrams (`srr_udp`).
+- **Port (`SRR.Transport.Port`)**: Spawns a local executable (e.g. a POSIX C simulator) over stdin/stdout.
+- **AVR firmware**: Lives in [`octetta/srr`](https://github.com/octetta/srr) (`srr_tiny` + `srr_wire`) with a canonical Arduino sketch in [`octetta/srr-beam-avr`](https://github.com/octetta/srr-beam-avr). On ATmega328P (`-DSRR_TINY_SERVER_ONLY -DSRR_TINY_MAX_PAYLOAD=16 -DSRR_TINY_MAX_SERVICES=1 -DSRR_WIRE_COMPACT_ONLY`), `srr_tiny` takes `126 B` endpoint RAM, `173 B` peak stack, and `4,122 B` (12%) Uno sketch flash; pins `0` and `1` (UART RX/TX) are rejected with `{:error, {:remote_error, 0}}`.
+
+---
+
+## Supervised Usage
 
 ```elixir
 children = [
@@ -71,15 +69,6 @@ children = [
 
 Supervisor.start_link(children, strategy: :one_for_one)
 ```
-
----
-
-## Guides
-
-- [Wire Protocol (Full & Compact)](guides/wire_protocol.md)
-- [Arduino / AVR Firmware Setup](guides/avr_setup.md)
-- [Transports (`Serial`, `UDP`, `Port`, `FakeDevice`)](guides/transports.md)
-- [Troubleshooting (Uno DTR Reset & Pins 0/1)](guides/troubleshooting.md)
 
 ---
 
