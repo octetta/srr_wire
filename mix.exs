@@ -2,7 +2,7 @@ defmodule SRRWire.MixProject do
   use Mix.Project
 
   @version "0.1.0"
-  @source_url "https://github.com/octetta/srr_ex"
+  @source_url "https://github.com/octetta/srr_wire"
 
   def project do
     [
