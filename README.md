@@ -62,6 +62,39 @@ Both profiles wrap `[header][payload][CRC-16-CCITT LE]` in **COBS** with a trail
 
 ---
 
+## Custom Services on Arduino / AVR
+
+`SRR.AVR` (`service_id = 1`) is just one built-in service. To define your own `svc` / `op` handlers on the microcontroller, register a `srr_tiny_handler_t` callback in your sketch (using `srr_tiny` + `srr_wire` from [`octetta/srr`](https://github.com/octetta/srr)):
+
+```c
+#include "srr_tiny.h"
+
+static int my_handler(uint16_t svc, uint16_t op,
+                      const uint8_t *req, uint8_t req_len,
+                      uint8_t *reply, uint8_t reply_cap,
+                      uint8_t *out_len, void *user_data) {
+    (void)svc; (void)user_data;
+    if (op == 0x01 && req_len >= 1 && reply && reply_cap >= 1) {
+        reply[0] = (uint8_t)(req[0] + 1); /* echo byte + 1 */
+        *out_len = 1;
+        return 0; /* sends REPLY in the request's profile (full or compact) */
+    }
+    return -1; /* sends ERROR */
+}
+
+/* In setup(): */
+srr_tiny_register_service(&ep, 2 /* service_id */, my_handler, NULL);
+```
+
+Then call it directly from Elixir (keep `svc` and `op` in `0..255` for `:compact` mode):
+
+```elixir
+{:ok, <<43>>} = SRR.Client.request(client, 2, 0x01, <<42>>)
+:ok = SRR.Client.pulse(client, 2, 0x01, <<42>>)
+```
+
+---
+
 ## Supervised Usage
 
 ```elixir
