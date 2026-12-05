@@ -4,6 +4,8 @@
 
 **SRR (Send / Receive / Reply + Pulse)** is a QNX-inspired synchronous RPC and one-way pulse protocol for cross-boundary links between Elixir/OTP and microcontrollers or C services. `srr_wire` implements both the **32-byte full header** and **4-byte compact header** profiles over **COBS + CRC-16-CCITT** (Serial/Port) or raw **UDP** datagrams. Clean-room C99/Elixir implementation (zero QNX code), designed and extended by Joseph Ellis Stewart (`octetta`).
 
+> **See it in action:** [`octetta/srr-beam-avr`](https://github.com/octetta/srr-beam-avr) (Arduino Uno + [Talk Slides](https://github.com/octetta/srr-beam-avr/tree/main/slides)) &middot; [`octetta/srr-beam-p1`](https://github.com/octetta/srr-beam-p1) (Propeller P1 `SIDcog` / `miniaudio` synth).
+
 ---
 
 ## Installation
