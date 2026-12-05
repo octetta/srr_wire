@@ -186,35 +186,40 @@ defmodule SRR.Wire do
         opts \\ []
       )
       when is_binary(payload) do
-    encode_header(msg_type, service_id, operation_id, trans_id, byte_size(payload), opts) <>
-      payload
+    body = encode_header(msg_type, service_id, operation_id, trans_id, byte_size(payload), opts) <> payload
+    body <> <<crc16(body)::16-little>>
   end
 
   @doc """
-  Decodes a raw UDP datagram (`32`-byte header + payload).
+  Decodes and CRC-verifies a raw `srr_udp` datagram (`32`-byte header + payload + `2`-byte CRC-16).
   """
   @spec decode_udp_datagram(binary()) ::
-          {:ok, decoded_frame()} | {:error, :bad_header | :length_mismatch}
+          {:ok, decoded_frame()} | {:error, :bad_header | :bad_crc | :length_mismatch}
   def decode_udp_datagram(
         <<@magic::32-little, @version::16-little, type_code::16-little, flags::16-little,
           service_id::16-little, operation_id::16-little, _reserved::16-little,
-          session_id::32-little, trans_id::64-little, payload_len::32-little, payload::binary>>
+          session_id::32-little, trans_id::64-little, payload_len::32-little, rest::binary>> = dgram
       )
       when type_code in 1..7 do
-    if byte_size(payload) >= payload_len do
-      <<data::binary-size(^payload_len), _rest::binary>> = payload
+    if byte_size(rest) == payload_len + 2 do
+      <<data::binary-size(^payload_len), expected_crc::16-little>> = rest
+      body = binary_part(dgram, 0, byte_size(dgram) - 2)
 
-      {:ok,
-       %{
-         profile: :full,
-         type: Map.fetch!(@msg_names, type_code),
-         flags: flags,
-         service_id: service_id,
-         operation_id: operation_id,
-         session_id: session_id,
-         trans_id: trans_id,
-         payload: data
-       }}
+      if crc16(body) == expected_crc do
+        {:ok,
+         %{
+           profile: :full,
+           type: Map.fetch!(@msg_names, type_code),
+           flags: flags,
+           service_id: service_id,
+           operation_id: operation_id,
+           session_id: session_id,
+           trans_id: trans_id,
+           payload: data
+         }}
+      else
+        {:error, :bad_crc}
+      end
     else
       {:error, :length_mismatch}
     end
@@ -255,7 +260,8 @@ defmodule SRR.Wire do
     body =
       case Keyword.get(opts, :profile, :full) do
         :full ->
-          encode_udp_datagram(msg_type, service_id, operation_id, trans_id, payload, opts)
+          encode_header(msg_type, service_id, operation_id, trans_id, byte_size(payload), opts) <>
+            payload
 
         :compact ->
           encode_compact_body(msg_type, service_id, operation_id, trans_id, payload, opts)
