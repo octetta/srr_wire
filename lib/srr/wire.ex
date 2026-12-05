@@ -198,29 +198,37 @@ defmodule SRR.Wire do
   """
   @spec decode_udp_datagram(binary()) ::
           {:ok, decoded_frame()} | {:error, :bad_header | :bad_crc | :length_mismatch}
-  def decode_udp_datagram(
-        <<@magic::32-little, @version::16-little, type_code::16-little, flags::16-little,
-          service_id::16-little, operation_id::16-little, _reserved::16-little,
-          session_id::32-little, trans_id::64-little, payload_len::32-little, rest::binary>> =
-          dgram
-      )
-      when type_code in 1..7 do
+  def decode_udp_datagram(<<hdr::binary-size(32), rest::binary>>) do
+    case hdr do
+      <<@magic::32-little, @version::16-little, type_code::16-little, flags::16-little,
+        service_id::16-little, operation_id::16-little, _reserved::16-little,
+        session_id::32-little, trans_id::64-little, payload_len::32-little>>
+      when type_code in 1..7 ->
+        frame = %{
+          profile: :full,
+          type: Map.fetch!(@msg_names, type_code),
+          flags: flags,
+          service_id: service_id,
+          operation_id: operation_id,
+          session_id: session_id,
+          trans_id: trans_id
+        }
+
+        verify_udp_payload(hdr, rest, payload_len, frame)
+
+      _ ->
+        {:error, :bad_header}
+    end
+  end
+
+  def decode_udp_datagram(_), do: {:error, :bad_header}
+
+  defp verify_udp_payload(hdr, rest, payload_len, frame) do
     if byte_size(rest) == payload_len + 2 do
       <<data::binary-size(^payload_len), expected_crc::16-little>> = rest
-      body = binary_part(dgram, 0, byte_size(dgram) - 2)
 
-      if crc16(body) == expected_crc do
-        {:ok,
-         %{
-           profile: :full,
-           type: Map.fetch!(@msg_names, type_code),
-           flags: flags,
-           service_id: service_id,
-           operation_id: operation_id,
-           session_id: session_id,
-           trans_id: trans_id,
-           payload: data
-         }}
+      if crc16(hdr <> data) == expected_crc do
+        {:ok, Map.put(frame, :payload, data)}
       else
         {:error, :bad_crc}
       end
@@ -228,8 +236,6 @@ defmodule SRR.Wire do
       {:error, :length_mismatch}
     end
   end
-
-  def decode_udp_datagram(_), do: {:error, :bad_header}
 
   @doc """
   Encodes a complete COBS-framed SRR Wire v1 packet with a trailing `0x00` delimiter.
