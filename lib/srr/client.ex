@@ -47,7 +47,10 @@ defmodule SRR.Client do
     session_id: 1,
     next_tid: 1,
     rx_buf: <<>>,
-    pending: %{}
+    pending: %{},
+    wire_tap: false,
+    last_tx: nil,
+    last_rx: nil
   ]
 
   @doc """
@@ -91,6 +94,10 @@ defmodule SRR.Client do
   @spec info(GenServer.server()) :: map()
   def info(server), do: GenServer.call(server, :info)
 
+  @doc "Returns the last TX/RX wire metadata when `wire_tap: true` is enabled."
+  @spec last_wire(GenServer.server()) :: map()
+  def last_wire(server), do: GenServer.call(server, :last_wire)
+
   @doc "Switches the outbound wire profile (`:full` or `:compact`) live without restarting."
   @spec set_profile(GenServer.server(), Wire.profile()) :: :ok
   def set_profile(server, profile) when profile in [:full, :compact] do
@@ -123,6 +130,7 @@ defmodule SRR.Client do
     profile = Keyword.get(opts, :profile, :full)
     session_id = Keyword.get(opts, :session_id, 1)
     notify = Keyword.get(opts, :notify)
+    wire_tap = Keyword.get(opts, :wire_tap, false)
 
     case mod.open(t_opts, self()) do
       {:ok, t_state} ->
@@ -137,7 +145,8 @@ defmodule SRR.Client do
            transport_spec: spec,
            profile: profile,
            session_id: session_id,
-           notify: notify
+           notify: notify,
+           wire_tap: wire_tap
          }}
 
       {:error, reason} ->
@@ -154,6 +163,10 @@ defmodule SRR.Client do
        profile: state.profile,
        session_id: state.session_id
      }, state}
+  end
+
+  def handle_call(:last_wire, _from, state) do
+    {:reply, %{tx: state.last_tx, rx: state.last_rx}, state}
   end
 
   def handle_call({:set_profile, profile}, _from, state) do
@@ -183,7 +196,12 @@ defmodule SRR.Client do
         :ok ->
           timer_ref = Process.send_after(self(), {:req_timeout, key}, timeout)
           pending = Map.put(state.pending, key, {from, timer_ref})
-          {:noreply, %{state | next_tid: tid + 1, pending: pending}}
+
+          next_state =
+            %{state | next_tid: tid + 1, pending: pending}
+            |> maybe_tap_tx(:request, service_id, op_id, key, payload, frame)
+
+          {:noreply, next_state}
 
         {:error, reason} ->
           {:reply, {:error, {:send_failed, reason}}, state}
@@ -205,7 +223,7 @@ defmodule SRR.Client do
       )
 
     _ = state.transport_mod.send_bytes(state.transport_state, frame)
-    {:noreply, state}
+    {:noreply, maybe_tap_tx(state, :pulse, service_id, op_id, 0, payload, frame)}
   end
 
   @impl true
@@ -295,7 +313,7 @@ defmodule SRR.Client do
 
         Enum.reduce(items, %{state | rx_buf: rest}, fn
           {:packet, pkt}, st ->
-            dispatch_decoded(Wire.decode_frame(pkt), st)
+            dispatch_decoded(Wire.decode_frame(pkt), byte_size(pkt) + 1, st)
 
           {:error, reason}, st ->
             Logger.warning("SRR wire framing error: #{inspect(reason)}")
@@ -303,48 +321,92 @@ defmodule SRR.Client do
         end)
 
       :datagram ->
-        dispatch_decoded(Wire.decode_udp_datagram(chunk), state)
+        dispatch_decoded(Wire.decode_udp_datagram(chunk), byte_size(chunk), state)
     end
   end
 
-  defp dispatch_decoded({:ok, %{type: :reply, trans_id: tid, payload: payload} = frame}, state) do
+  defp dispatch_decoded(
+         {:ok, %{type: :reply, trans_id: tid, payload: payload} = frame},
+         rx_bytes,
+         state
+       ) do
     key = pending_key(frame.profile, tid)
+    st = maybe_tap_rx(state, frame, payload, rx_bytes)
 
-    case Map.pop(state.pending, key) do
+    case Map.pop(st.pending, key) do
       {{from, timer}, pending} ->
         Process.cancel_timer(timer)
         GenServer.reply(from, {:ok, payload})
-        %{state | pending: pending}
+        %{st | pending: pending}
 
       {nil, _} ->
-        state
+        st
     end
   end
 
-  defp dispatch_decoded({:ok, %{type: :error, trans_id: tid, flags: flags} = frame}, state) do
+  defp dispatch_decoded(
+         {:ok, %{type: :error, trans_id: tid, flags: flags} = frame},
+         rx_bytes,
+         state
+       ) do
     key = pending_key(frame.profile, tid)
+    st = maybe_tap_rx(state, frame, <<flags::8>>, rx_bytes)
 
-    case Map.pop(state.pending, key) do
+    case Map.pop(st.pending, key) do
       {{from, timer}, pending} ->
         Process.cancel_timer(timer)
         GenServer.reply(from, {:error, {:remote_error, flags}})
-        %{state | pending: pending}
+        %{st | pending: pending}
 
       {nil, _} ->
-        state
+        st
     end
   end
 
-  defp dispatch_decoded({:ok, %{type: :pulse} = frame}, state) do
+  defp dispatch_decoded({:ok, %{type: :pulse} = frame}, _rx_bytes, state) do
     if is_pid(state.notify), do: send(state.notify, {:srr_pulse, frame})
     state
   end
 
-  defp dispatch_decoded({:ok, _other}, state), do: state
+  defp dispatch_decoded({:ok, _other}, _rx_bytes, state), do: state
 
-  defp dispatch_decoded({:error, reason}, state) do
+  defp dispatch_decoded({:error, reason}, _rx_bytes, state) do
     Logger.warning("SRR wire decode error: #{inspect(reason)}")
     state
+  end
+
+  defp maybe_tap_tx(%{wire_tap: false} = state, _type, _svc, _op, _tid, _payload, _frame),
+    do: state
+
+  defp maybe_tap_tx(%{wire_tap: true} = state, type, svc, op, tid, payload, frame) do
+    tx = %{
+      profile: state.profile,
+      type: type,
+      svc: svc,
+      op: op,
+      tid: tid,
+      payload_hex: Base.encode16(payload, case: :lower),
+      bytes: byte_size(frame),
+      wire_hex: Base.encode16(frame, case: :lower)
+    }
+
+    %{state | last_tx: tx, last_rx: nil}
+  end
+
+  defp maybe_tap_rx(%{wire_tap: false} = state, _frame, _payload, _rx_bytes), do: state
+
+  defp maybe_tap_rx(%{wire_tap: true} = state, frame, payload, rx_bytes) do
+    rx = %{
+      profile: frame.profile,
+      type: frame.type,
+      svc: frame.service_id,
+      op: frame.operation_id,
+      tid: frame.trans_id,
+      payload_hex: Base.encode16(payload, case: :lower),
+      bytes: rx_bytes
+    }
+
+    %{state | last_rx: rx}
   end
 
   defp pending_key(:compact, tid), do: tid &&& 0xFF

@@ -186,7 +186,10 @@ defmodule SRR.Wire do
         opts \\ []
       )
       when is_binary(payload) do
-    body = encode_header(msg_type, service_id, operation_id, trans_id, byte_size(payload), opts) <> payload
+    body =
+      encode_header(msg_type, service_id, operation_id, trans_id, byte_size(payload), opts) <>
+        payload
+
     body <> <<crc16(body)::16-little>>
   end
 
@@ -198,7 +201,8 @@ defmodule SRR.Wire do
   def decode_udp_datagram(
         <<@magic::32-little, @version::16-little, type_code::16-little, flags::16-little,
           service_id::16-little, operation_id::16-little, _reserved::16-little,
-          session_id::32-little, trans_id::64-little, payload_len::32-little, rest::binary>> = dgram
+          session_id::32-little, trans_id::64-little, payload_len::32-little, rest::binary>> =
+          dgram
       )
       when type_code in 1..7 do
     if byte_size(rest) == payload_len + 2 do

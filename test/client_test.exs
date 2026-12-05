@@ -89,4 +89,24 @@ defmodule SRR.ClientTest do
     assert {:ok, "PONG"} = AVR.ping(:named_srr_client)
     Supervisor.stop(sup)
   end
+
+  test "wire_tap: true records last_wire TX/RX metadata" do
+    {:ok, client} =
+      Client.start_link(transport: {FakeDevice, []}, profile: :compact, wire_tap: true)
+
+    assert :ok = AVR.pin_mode(client, 13, :output)
+    assert :ok = AVR.gpio_write(client, 13, 1)
+
+    wire = Client.last_wire(client)
+    assert wire.tx.profile == :compact
+    assert wire.tx.type == :request
+    assert wire.tx.svc == 1
+    assert wire.tx.op == 3
+    assert wire.tx.bytes == 10
+    assert is_binary(wire.tx.wire_hex)
+    assert wire.rx.type == :reply
+    assert wire.rx.bytes == 10
+
+    assert :ok = Client.stop(client)
+  end
 end
